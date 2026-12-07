@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS pull_requests (
 
 CREATE TABLE IF NOT EXISTS comments (
     id           INTEGER PRIMARY KEY,
+    github_id    INTEGER NOT NULL,
     mission_id   TEXT NOT NULL REFERENCES missions(id),
     pr_number    INTEGER NOT NULL,
     kind         TEXT NOT NULL CHECK (kind IN ('review', 'issue')),
@@ -32,7 +33,9 @@ CREATE TABLE IF NOT EXISTS comments (
     diff_hunk    TEXT,
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL,
-    url          TEXT NOT NULL
+    url          TEXT NOT NULL,
+    in_reply_to_id INTEGER,
+    UNIQUE (mission_id, kind, github_id)
 );
 
 CREATE TABLE IF NOT EXISTS topics (
@@ -56,4 +59,5 @@ CREATE INDEX IF NOT EXISTS idx_comment_topics_topic ON comment_topics (topic_id)
 
 
 def create_schema(conn: sqlite3.Connection) -> None:
+    """테이블과 인덱스를 생성한다. 기존 테이블의 구조는 바꾸지 않는다."""
     conn.executescript(SCHEMA)
