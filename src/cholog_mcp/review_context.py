@@ -8,8 +8,6 @@ import re
 import sqlite3
 from datetime import date, datetime, timezone
 
-from cholog_mcp.db import SCHEMA_ERROR, has_comment_identity_constraints
-
 PAGE_COMMENTS = 50
 PAGE_TEXT_CHARS = 24_000
 PAGE_ITEMS = 20
@@ -62,9 +60,6 @@ def _normalize_authors(authors: list[str]) -> list[str]:
 
 
 def _read_context(conn, mission, requested, since, cursor):
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(comments)")}
-    if columns and not has_comment_identity_constraints(conn):
-        raise ValueError(SCHEMA_ERROR)
     synced = conn.execute("SELECT synced_at, repo FROM missions WHERE id=?", (mission,)).fetchone()
     if synced is None:
         raise ValueError(f"데이터가 없는 미션이다: {mission}")

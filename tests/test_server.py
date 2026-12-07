@@ -120,15 +120,14 @@ def test_새_도구의_DB_부재와_손상을_알린다(tmp_path, monkeypatch):
         call_context({"mission": "java-racingcar", "authors": ["learner-01"]})
 
 
-def test_새_도구의_구_스키마_오류(tmp_path, monkeypatch):
-    path = tmp_path / "legacy.db"
-    with sqlite3.connect(path) as conn:
+def test_새_도구는_필수_댓글_열이_없는_DB에서_읽기_오류를_알린다(db_file):
+    with sqlite3.connect(db_file) as conn:
+        conn.execute("DROP TABLE comments")
         conn.execute("CREATE TABLE comments (id INTEGER PRIMARY KEY)")
-    monkeypatch.setenv(DB_PATH_ENV, str(path))
-    before = path.read_bytes()
-    with pytest.raises(ToolError, match="최신 스키마로 새 DB"):
+    before = db_file.read_bytes()
+    with pytest.raises(ToolError, match="DB를 읽을 수 없다"):
         call_context({"mission": "java-racingcar", "authors": ["learner-01"]})
-    assert path.read_bytes() == before
+    assert db_file.read_bytes() == before
 
 
 def test_새_도구는_미션_부재와_테이블_부재를_설명한다(db_file):
@@ -147,18 +146,6 @@ def test_서버_DB_연결은_여전히_읽기_전용이다(context_db_file):
     with open_db() as conn:
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             conn.execute("DELETE FROM comments")
-
-
-def test_새_열만_추가한_중간_스키마를_조회하지_않는다(tmp_path, monkeypatch):
-    from pipeline.schema import SCHEMA
-
-    path = tmp_path / "intermediate.db"
-    with sqlite3.connect(path) as conn:
-        conn.executescript(SCHEMA.replace("github_id    INTEGER NOT NULL", "github_id    INTEGER"))
-        conn.execute("INSERT INTO missions VALUES ('java-racingcar','owner/repo','미션',NULL)")
-    monkeypatch.setenv(DB_PATH_ENV, str(path))
-    with pytest.raises(ToolError, match="최신 스키마로 새 DB"):
-        call_context({"mission": "java-racingcar", "authors": ["learner-01"]})
 
 
 @pytest.mark.parametrize("filename", ["review #1.db", "review?mode=rw.db", "review%231.db"])

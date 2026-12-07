@@ -8,7 +8,7 @@ import pytest
 
 from pipeline.load import load_mission, read_json_arrays
 from cholog_mcp.missions import Mission
-from pipeline.schema import SCHEMA, create_schema
+from pipeline.schema import create_schema
 
 MISSION = Mission(id="test-mission", repo="owner/repo", name="테스트 미션")
 
@@ -236,6 +236,8 @@ def test_최신_스키마는_내부_키와_원본_ID를_분리하고_종류별_�
     assert rows == [(1, 10, None), (2, 10, None)]
     with pytest.raises(sqlite3.IntegrityError):
         schema_conn.execute(sql, (2, "review"))
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        schema_conn.execute("UPDATE comments SET github_id=NULL WHERE id=1")
     schema_conn.execute("INSERT INTO topics VALUES ('topic',NULL,NULL,'주제')")
     schema_conn.execute("INSERT INTO comment_topics VALUES (1,'topic','keyword',1)")
     with pytest.raises(sqlite3.IntegrityError):
@@ -243,39 +245,3 @@ def test_최신_스키마는_내부_키와_원본_ID를_분리하고_종류별_�
     assert schema_conn.execute(
         "SELECT c.kind,c.github_id FROM comment_topics ct JOIN comments c ON c.id=ct.comment_id"
     ).fetchall() == [("review", 10)]
-
-
-def test_구_스키마는_변경_없이_새_DB_생성을_안내한다(schema_conn):
-    schema_conn.execute("CREATE TABLE comments (id INTEGER PRIMARY KEY)")
-    with pytest.raises(ValueError, match="최신 스키마로 새 DB"):
-        create_schema(schema_conn)
-    assert [r[1] for r in schema_conn.execute("PRAGMA table_info(comments)")] == ["id"]
-    assert schema_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [("comments",)]
-
-
-@pytest.mark.parametrize("definition,index_sql", [
-    ("INTEGER", ""),
-    ("INTEGER", "CREATE UNIQUE INDEX wrong_identity ON comments(mission_id,kind,github_id)"),
-    ("INTEGER NOT NULL", ""),
-    ("INTEGER NOT NULL", "CREATE UNIQUE INDEX wrong_identity ON comments(mission_id,kind,github_id) WHERE kind='review'"),
-    ("INTEGER NOT NULL", "CREATE UNIQUE INDEX wrong_identity ON comments(mission_id,pr_number,kind,github_id)"),
-])
-def test_식별자_제약이_다른_DB는_새로_생성하도록_안내한다(schema_conn, definition, index_sql):
-    sql = SCHEMA.replace("github_id    INTEGER NOT NULL", f"github_id    {definition}")
-    sql = sql.replace(",\n    UNIQUE (mission_id, kind, github_id)", "")
-    schema_conn.executescript(sql)
-    if index_sql:
-        schema_conn.execute(index_sql)
-    before = schema_conn.execute("SELECT name,sql FROM sqlite_master ORDER BY name").fetchall()
-    with pytest.raises(ValueError, match="최신 스키마로 새 DB"):
-        create_schema(schema_conn)
-    assert schema_conn.execute("SELECT name,sql FROM sqlite_master ORDER BY name").fetchall() == before
-
-
-@pytest.mark.parametrize("primary_key,suffix", [("INTEGER PRIMARY KEY DESC", ""), ("INTEGER PRIMARY KEY", "WITHOUT ROWID")])
-def test_내부_키가_자동_부여되지_않는_DB는_거절한다(schema_conn, primary_key, suffix):
-    sql = SCHEMA.replace("id           INTEGER PRIMARY KEY", f"id           {primary_key}")
-    sql = sql.replace("UNIQUE (mission_id, kind, github_id)\n);", f"UNIQUE (mission_id, kind, github_id)\n) {suffix};")
-    schema_conn.executescript(sql)
-    with pytest.raises(ValueError, match="최신 스키마로 새 DB"):
-        create_schema(schema_conn)

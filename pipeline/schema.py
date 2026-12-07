@@ -2,8 +2,6 @@
 
 import sqlite3
 
-from cholog_mcp.db import SCHEMA_ERROR, has_comment_identity_constraints
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS missions (
     id        TEXT PRIMARY KEY,
@@ -61,8 +59,5 @@ CREATE INDEX IF NOT EXISTS idx_comment_topics_topic ON comment_topics (topic_id)
 
 
 def create_schema(conn: sqlite3.Connection) -> None:
-    """최신 스키마를 만든다. 지원하지 않는 기존 스키마는 변경하지 않는다."""
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(comments)")}
-    if columns and not has_comment_identity_constraints(conn):
-        raise ValueError(SCHEMA_ERROR)
+    """테이블과 인덱스를 생성한다. 기존 테이블의 구조는 바꾸지 않는다."""
     conn.executescript(SCHEMA)
