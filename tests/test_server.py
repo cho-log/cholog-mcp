@@ -41,8 +41,6 @@ def test_도구_목록에_설명과_입력_스키마가_보인다():
     assert "이럴 때 쓴다" in tool.description
     assert "분모는 리뷰어 코멘트가 달린 PR 수" in tool.description
     assert "overall_pr_ratio" in tool.description
-    for phrase in ["[PR #번호 · 리뷰 내용 요약](url)", "댓글 ID만", "URL을 추측", "원문 URL: 전체 URL", "일반 텍스트"]:
-        assert phrase in tool.description
     assert tool.input_schema["required"] == ["mission"]
     assert set(tool.input_schema["properties"]) == {"mission", "authors", "since", "max_topics", "examples_per_topic"}
 
@@ -173,9 +171,8 @@ def test_실제_stdio_프로세스에서_두_도구를_호출한다(context_db_f
                 await session.initialize()
                 tools = {t.name: t for t in (await session.list_tools()).tools}
                 assert {"get_review_context", "get_repeated_feedback"} <= tools.keys()
-                for name in ("get_review_context", "get_repeated_feedback"):
-                    assert "[PR #번호 · 리뷰 내용 요약](url)" in tools[name].description
-                    assert "원문 URL: 전체 URL" in tools[name].description
+                assert "[PR #번호 · 리뷰 내용 요약](url)" in tools["get_review_context"].description
+                assert "원문 URL: 전체 URL" in tools["get_review_context"].description
                 result = await session.call_tool("get_review_context", {"mission": "java-racingcar", "authors": ["learner-01"]})
                 assert not result.is_error
                 data = json.loads(result.content[0].text)

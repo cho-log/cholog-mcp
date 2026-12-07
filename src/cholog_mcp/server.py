@@ -62,10 +62,6 @@ def create_server() -> MCPServer:
 
         숫자는 키워드로 센 값이라 실제보다 적다. 답할 때 대략적인 값임을 밝히고, 대표 리뷰의 링크를 함께 보여준다.
 
-        근거 링크는 [PR #번호 · 리뷰 내용 요약](url) 형식으로 표시한다. 댓글 ID만 링크 제목으로 쓰지 않는다.
-        번호는 examples[].pr, 주소는 examples[].url을 그대로 사용하고, 요약은 excerpt에 근거해 짧게 쓴다. URL을 추측해 만들지 않는다.
-        터미널에서 주소를 복사할 수 있도록 각 링크 바로 다음 줄에 '원문 URL: 전체 URL'도 일반 텍스트로 적는다.
-
         돌려주는 값 읽는 법:
         - pr_count, pr_ratio: 이 주제를 지적받은 PR 수와 비율. 비율의 분모는 리뷰어 코멘트가 달린 PR 수(scope.reviewed_pr_count)다.
         - overall_pr_ratio: 같은 미션의 과거 참가자 전체에서 이 주제를 지적받은 PR 비율. authors를 줬을 때만 채워진다.
