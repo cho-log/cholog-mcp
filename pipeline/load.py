@@ -74,8 +74,6 @@ def load_mission(conn: sqlite3.Connection, mission: Mission, raw_dir: Path) -> d
                     comment.get("in_reply_to_id") if kind == "review" else None,
                 ))
 
-    # 기존 집계 도구가 score 동률에서 c.id로 정렬한다. 원본 ID 순서를 보존한다.
-    comment_rows.sort(key=lambda row: (row[0], row[3]))
     with conn:
         conn.execute(
             "DELETE FROM comment_topics WHERE comment_id IN (SELECT id FROM comments WHERE mission_id = ?)",

@@ -164,6 +164,7 @@ def _pick_examples(
 ) -> list[dict]:
     """서로 다른 PR에서 하나씩, 관련도(score)가 큰 순으로 고른다.
 
+    점수가 같으면 원본 ID와 댓글 종류로 정해 저장 순서나 내부 키에 의존하지 않는다.
     여러 주제의 대표 리뷰가 몇몇 PR에 몰리지 않도록, 다른 주제에서 아직 쓰지 않은 PR을 먼저 고른다.
     """
     if limit == 0:
@@ -174,7 +175,7 @@ def _pick_examples(
         "JOIN comments c ON c.id = ct.comment_id "
         "JOIN pull_requests pr ON pr.mission_id = c.mission_id AND pr.number = c.pr_number "
         f"WHERE {where} AND ct.topic_id = ? "
-        "AND LENGTH(TRIM(c.body)) >= ? ORDER BY ct.score DESC, c.id",
+        "AND LENGTH(TRIM(c.body)) >= ? ORDER BY ct.score DESC, c.github_id, c.kind",
         [*params, topic_id, EXAMPLE_MIN_LENGTH],
     )
     # PR마다 관련도가 가장 큰 리뷰 하나만 남긴다. 순서는 관련도가 큰 순이다.
