@@ -1,4 +1,5 @@
 # terraform.tfvars로 복사해서 쓴다. terraform.tfvars는 git에 올리지 않는다.
-image_tag     = "ab269df"
-alert_email   = "you@example.com"
+account_id    = "<팀 AWS 계정 ID>"
+image_tag     = "<ECR에 올린 이미지 태그>"
 allowed_hosts = [] # 첫 apply 뒤 output function_url_host 값을 넣는다
+# alert_email = "you@example.com" # 이메일 알림을 받을 경우에만 설정한다

@@ -1,5 +1,4 @@
-# 배포. 지금은 build 작업만 있다: 데이터 수집 → DB → 점검 → 이미지 빌드.
-# AWS에 올리는 deploy 작업은 이 뒤에 붙인다.
+# 테스트와 데이터 점검을 통과한 DB로 이미지를 만들어 팀 Lambda에 배포한다.
 name: 배포
 
 on:
@@ -19,12 +18,12 @@ permissions:
 # 배포는 한 번에 하나씩. 진행 중인 배포는 끊지 않는다. 대기는 하나만 남고, 더 오면 먼저 기다리던 것이
 # 취소된다. 매번 데이터를 전부 새로 받으므로 마지막 실행만 돌아도 결과는 같다.
 concurrency:
-  group: deploy
+  group: deploy-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm # Lambda와 같은 arm64에서 빌드한다
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }} # pipeline fetch가 쓰는 gh CLI의 토큰. 실제 한도는 시간당 5,000회였다
@@ -34,10 +33,14 @@ jobs:
         shell: bash # -eo pipefail: 파이프 중간 명령이 실패해도 단계가 실패한다
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.2.0
         with:
           enable-cache: true
       - run: uv sync --locked
+      - name: 테스트
+        run: uv run pytest
 
       - name: 미션 목록
         id: missions
@@ -89,14 +92,13 @@ jobs:
             uv run python -m pipeline check "$mission" --previous previous/cholog.db | tee "check-$mission.txt"
           done
 
-      - name: 이미지 빌드
-        run: docker build -t cholog-mcp:${{ github.sha }} .
-
       - uses: actions/upload-artifact@v7
         with:
           name: cholog-db
           path: data/cholog.db
           retention-days: 30
+          if-no-files-found: error
+          overwrite: true
 
       - name: 요약
         if: ${{ always() }} # 점검이 실패했을 때 가장 필요하다
@@ -129,7 +131,147 @@ jobs:
             else
               echo "- 직전 비교: 건너뜀 (직전 DB 없음)"
             fi
-            if docker image inspect "cholog-mcp:${{ github.sha }}" > /dev/null 2>&1; then
-              echo "- 이미지 크기: $(docker image inspect "cholog-mcp:${{ github.sha }}" --format '{{.Size}}' | numfmt --to=iec)"
-            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: build
+    if: github.repository == 'cho-log/cholog-mcp' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_ACCOUNT_ID: ${{ vars.CHOLOG_AWS_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.CHOLOG_AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.CHOLOG_TF_STATE_BUCKET }}
+      TF_STATE_KEY: ${{ vars.CHOLOG_TF_STATE_KEY }}
+      TF_IN_AUTOMATION: "true"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cholog-db
+          path: data
+
+      - name: arm64 이미지 빌드
+        id: build
+        run: |
+          tag="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          docker buildx build --platform linux/arm64 --provenance=false --load \
+            --tag "cholog-mcp:$tag" .
+
+      - name: Terraform 설치
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.6
+          terraform_wrapper: false
+
+      - name: AWS 로그인
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.CHOLOG_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.CHOLOG_AWS_REGION }}
+          allowed-account-ids: ${{ vars.CHOLOG_AWS_ACCOUNT_ID }}
+
+      - name: 기존 배포 설정 확인
+        id: state
+        env:
+          IMAGE_TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          terraform -chdir=infra init -input=false -lockfile=readonly \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="allowed_account_ids=[\"$AWS_ACCOUNT_ID\"]"
+          repo=$(terraform -chdir=infra output -raw ecr_repository_url)
+          expected_registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          if [ "$repo" != "$expected_registry/cholog-mcp" ]; then
+            echo "Terraform 상태의 ECR 주소가 팀 계정과 다르다"
+            exit 1
+          fi
+          url=$(terraform -chdir=infra output -raw function_url)
+          host=$(terraform -chdir=infra output -raw function_url_host)
+          printf '::add-mask::%s\n' "$url" "$host"
+          echo "CHOLOG_MCP_URL=${url%/}/mcp" >> "$GITHUB_ENV"
+
+          # 팀 서버의 허용 Host, 차단 기준, 이메일 구독을 유지한다.
+          umask 077
+          terraform -chdir=infra show -json | jq -e \
+            --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" --arg tag "$IMAGE_TAG" '
+              .values.root_module.resources | INDEX(.address) as $resources
+              | $resources["aws_lambda_function.server"].values as $server
+              | { account_id: $account, region: $region, image_tag: $tag,
+                  allowed_hosts: ($server.environment[0].variables.CHOLOG_ALLOWED_HOSTS | split(",")),
+                  invocation_alarm_threshold: $resources["aws_cloudwatch_metric_alarm.invocations"].values.threshold,
+                  alert_email: $resources["aws_sns_topic_subscription.email[0]"].values.endpoint }
+            ' > "$RUNNER_TEMP/deploy.tfvars.json"
+          email=$(jq -r '.alert_email // empty' "$RUNNER_TEMP/deploy.tfvars.json")
+          if [ -n "$email" ]; then printf '::add-mask::%s\n' "$email"; fi
+          previous_image=$(aws lambda get-function --function-name cholog-mcp --query Code.ImageUri --output text)
+          if [[ "$previous_image" != "$repo:"* ]]; then
+            echo "기존 Lambda 이미지가 팀 ECR 저장소에 있지 않다"
+            exit 1
+          fi
+          echo "previous_tag=${previous_image##*:}" >> "$GITHUB_OUTPUT"
+          echo "image=$repo:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "registry=$expected_registry" >> "$GITHUB_OUTPUT"
+
+      - name: Lambda 갱신 계획 검증
+        env:
+          IMAGE: ${{ steps.state.outputs.image }}
+        run: |
+          plan="$RUNNER_TEMP/deploy.tfplan"
+          terraform -chdir=infra plan -no-color -input=false -lock-timeout=60s \
+            -var-file="$RUNNER_TEMP/deploy.tfvars.json" -out="$plan"
+          terraform -chdir=infra show -json "$plan" | python3 scripts/verify_deploy.py plan "$IMAGE"
+
+      - name: ECR에 이미지 올리기
+        env:
+          IMAGE_TAG: ${{ steps.build.outputs.tag }}
+          IMAGE: ${{ steps.state.outputs.image }}
+          REGISTRY: ${{ steps.state.outputs.registry }}
+        run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          docker tag "cholog-mcp:$IMAGE_TAG" "$IMAGE"
+          docker push "$IMAGE"
+          docker logout "$REGISTRY"
+
+      - name: Lambda 이미지 갱신
+        run: terraform -chdir=infra apply -no-color -input=false -lock-timeout=60s "$RUNNER_TEMP/deploy.tfplan"
+
+      - name: 배포 검증
+        id: verify
+        env:
+          IMAGE_TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          aws lambda wait function-updated-v2 --function-name cholog-mcp
+          digest=$(aws ecr describe-images --repository-name cholog-mcp \
+            --image-ids "imageTag=$IMAGE_TAG" --query 'imageDetails[0].imageDigest' --output text)
+          running=$(aws lambda get-function --function-name cholog-mcp --query Code.ResolvedImageUri --output text)
+          if [[ "$digest" != sha256:* || "$running" != *"@$digest" ]]; then
+            echo "Lambda가 실행하는 이미지와 ECR에 올린 이미지가 다르다"
+            exit 1
+          fi
+          python3 scripts/verify_deploy.py http data/cholog.db
+
+      - name: 배포 결과
+        if: always()
+        env:
+          IMAGE_TAG: ${{ steps.build.outputs.tag }}
+          PREVIOUS_TAG: ${{ steps.state.outputs.previous_tag }}
+          RESULT: ${{ steps.verify.outcome }}
+        run: |
+          {
+            echo "## 초록 AWS 배포"
+            echo "- 시도한 이미지 태그: ${IMAGE_TAG:-없음}"
+            echo "- 배포 전 이미지 태그: ${PREVIOUS_TAG:-확인 전}"
+            echo "- 배포 후 점검: ${RESULT:-미실행}"
           } >> "$GITHUB_STEP_SUMMARY"

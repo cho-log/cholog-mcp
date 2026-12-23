@@ -20,18 +20,24 @@ flowchart LR
 | `variables.tf` | 이미지 태그, 허용 Host, 알림 메일, 차단 기준 |
 | `terraform.tfvars.example` | 개인 값 예시. `terraform.tfvars`로 복사해 쓴다 (git에 올리지 않는다) |
 
-state(`terraform.tfstate`)는 지금 이 폴더의 로컬 파일이다. git에 올리지 않는다.
+팀 계정 서비스의 상태는 S3의 `cholog-mcp/service.tfstate`에 둔다. 버킷과 GitHub Actions 배포 역할은 [팀 계정 배포 기반](bootstrap/README.md)에서 관리한다.
+개인 계정의 기존 로컬 state(`terraform.tfstate`)와 변수 파일은 개인 계정 정리에 사용한다.
 
 ## 준비
 
-- Terraform 1.16 이상, AWS CLI 2.32 이상(`aws login`), Docker
-- root가 아닌 IAM 사용자로 로그인한다. 액세스 키를 파일에 두지 않는다.
+- Terraform 1.16 이상, AWS CLI v2, Docker
+- 팀 계정에 로그인할 SSO 프로필과 [팀 계정 배포 기반](bootstrap/README.md)이 필요하다.
+- 개인 계정의 로컬 상태와 설정이 있는 폴더에서 팀 계정 초기화를 하지 않도록 새 작업 디렉터리에서 실행한다.
 
 ```bash
-aws login --profile cholog --region ap-northeast-2
-export AWS_PROFILE=cholog
-cp terraform.tfvars.example terraform.tfvars   # image_tag, alert_email을 채운다
-terraform init
+aws sso login --profile cholog-team
+export AWS_PROFILE=cholog-team
+aws sts get-caller-identity --query Account --output text
+cp terraform.tfvars.example terraform.tfvars   # account_id, image_tag 값을 채운다
+terraform init \
+  -backend-config="bucket=<팀 상태 버킷>" \
+  -backend-config="key=cholog-mcp/service.tfstate" \
+  -backend-config="region=ap-northeast-2"
 ```
 
 ## 처음 배포
@@ -44,7 +50,7 @@ terraform apply -target=aws_ecr_repository.server -target=aws_ecr_lifecycle_poli
 
 # 2. 이미지를 올린다 (저장소 루트에서, 데이터 data/cholog.db가 있어야 빌드된다)
 REPO=$(terraform -chdir=infra output -raw ecr_repository_url)
-TAG=$(git rev-parse --short HEAD)
+TAG="$(git rev-parse --short HEAD)-$(date -u +%Y%m%dT%H%M%SZ)"
 aws ecr get-login-password | docker login --username AWS --password-stdin ${REPO%%/*}
 docker build --platform linux/arm64 -t $REPO:$TAG .
 docker push $REPO:$TAG
@@ -59,16 +65,24 @@ terraform apply
 
 3번 직후에 요청하면 `421 Invalid Host header`가 정상이다. Web Adapter가 원래 Host 헤더를 그대로 넘기기 때문이다.
 
-메일로 SNS "Subscription Confirmation"이 온다. 링크를 눌러야 차단 알림을 받는다.
+`alert_email`을 지정했다면 AWS가 SNS 구독 확인 메일을 보낸다. 링크를 눌러야 이메일로 차단 알림을 받는다.
 
-## 새 이미지 배포
+## 자동 배포
+
+`main` 머지나 `main`에서의 수동 실행으로 [배포 워크플로](../.github/workflows/deploy.yml)를 시작한다. 첫 작업이 테스트와 데이터 점검을 끝내면, 배포 작업은 그 DB로 arm64 이미지를 만들고 OIDC로 팀 계정에 접속한다. 기존 Lambda의 이미지 주소만 바꿀 계획인지 확인한 뒤 ECR에 올리고 적용한다. Lambda의 이미지 식별값과 MCP 응답의 집계·수집 시각이 맞아야 성공이다.
+
+분류는 `tag`가 맡는다. 같은 커밋에서 데이터를 다시 수집해 배포할 수 있도록 이미지 태그에 커밋 해시, 워크플로 실행 ID, 재실행 번호를 넣는다. 수동 실행 시 `main`을 선택한다. GitHub 저장소에 둘 값은 [팀 계정 배포 기반](bootstrap/README.md)에 있다.
+
+## 수동 배포와 되돌리기
 
 ```bash
 docker build --platform linux/arm64 -t $REPO:$TAG . && docker push $REPO:$TAG
 terraform apply -var image_tag=$TAG       # 또는 terraform.tfvars의 image_tag를 바꾼다
 ```
 
-ECR은 태그 덮어쓰기를 막아 두었다(같은 태그로 다시 push할 수 없다). 태그는 커밋 해시를 쓴다.
+ECR은 태그 덮어쓰기를 막아 두었다. 수동 빌드 태그에는 커밋 해시와 빌드 시각을 쓴다.
+
+배포 이후 확인이 실패하면 워크플로 요약의 **배포 전 이미지 태그**가 ECR에 있는지 확인한다. 진행 중인 배포가 끝난 상태에서 팀 계정의 서비스 상태와 현재 인프라 설정을 사용해, `image_tag`만 이전 태그로 되돌린 계획을 확인하고 적용한다. 새 이미지를 빌드할 필요는 없다. 그 뒤 서버에서 MCP 조회가 되는지 확인한다.
 
 ## 확인
 
@@ -107,6 +121,6 @@ Terraform은 동시 실행 수를 관리하지 않는다(`ignore_changes`). appl
 
 ## 다른 계정으로 옮기기
 
-1. 새 계정에서 위 "처음 배포"를 그대로 한다.
+1. 새 계정에서 별도 상태를 준비하고 위 "처음 배포"를 진행한다.
 2. 새 URL을 AI 앱에 다시 등록한다.
-3. 옛 계정에서 `terraform destroy`로 지운다. ECR은 이미지가 남아 있어도 지워진다(`force_delete`).
+3. 전환 확인 뒤 옛 계정의 배포 당시 설정과 상태를 사용해 삭제 계획을 확인한다. 이 서비스의 ECR은 삭제할 때 남은 이미지도 함께 지운다(`force_delete`).

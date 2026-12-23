@@ -1,0 +1,3 @@
+account_id           = "<팀 AWS 계정 ID>"
+github_owner_id      = "<GitHub 조직 ID>"
+github_repository_id = "<GitHub 저장소 ID>"
