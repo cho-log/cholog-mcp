@@ -29,3 +29,8 @@ infra/*.tfstate
 infra/*.tfstate.*
 infra/terraform.tfvars
 infra/.build/
+infra/bootstrap/.terraform/
+infra/bootstrap/*.tfstate
+infra/bootstrap/*.tfstate.*
+infra/bootstrap/terraform.tfvars
+infra/bootstrap/local_backend_override.tf
