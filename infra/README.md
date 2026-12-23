@@ -67,7 +67,13 @@ terraform apply
 
 `alert_email`을 지정했다면 AWS가 SNS 구독 확인 메일을 보낸다. 링크를 눌러야 이메일로 차단 알림을 받는다.
 
-## 새 이미지 배포
+## 자동 배포
+
+`main` 머지나 `main`에서의 수동 실행으로 [배포 워크플로](../.github/workflows/deploy.yml)를 시작한다. 첫 작업이 테스트와 데이터 점검을 끝내면, 배포 작업은 그 DB로 arm64 이미지를 만들고 OIDC로 팀 계정에 접속한다. 기존 Lambda의 이미지 주소만 바꿀 계획인지 확인한 뒤 ECR에 올리고 적용한다. Lambda의 이미지 식별값과 MCP 응답의 집계·수집 시각이 맞아야 성공이다.
+
+분류는 `tag`가 맡는다. 같은 커밋에서 데이터를 다시 수집해 배포할 수 있도록 이미지 태그에 커밋 해시, 워크플로 실행 ID, 재실행 번호를 넣는다. 수동 실행 시 `main`을 선택한다. GitHub 저장소에 둘 값은 [팀 계정 배포 기반](bootstrap/README.md)에 있다.
+
+## 수동 배포와 되돌리기
 
 ```bash
 docker build --platform linux/arm64 -t $REPO:$TAG . && docker push $REPO:$TAG
@@ -75,6 +81,8 @@ terraform apply -var image_tag=$TAG       # 또는 terraform.tfvars의 image_tag
 ```
 
 ECR은 태그 덮어쓰기를 막아 두었다. 수동 빌드 태그에는 커밋 해시와 빌드 시각을 쓴다.
+
+배포 이후 확인이 실패하면 워크플로 요약의 **배포 전 이미지 태그**가 ECR에 있는지 확인한다. 진행 중인 배포가 끝난 상태에서 팀 계정의 서비스 상태와 현재 인프라 설정을 사용해, `image_tag`만 이전 태그로 되돌린 계획을 확인하고 적용한다. 새 이미지를 빌드할 필요는 없다. 그 뒤 서버에서 MCP 조회가 되는지 확인한다.
 
 ## 확인
 
