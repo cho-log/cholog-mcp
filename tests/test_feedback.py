@@ -44,8 +44,10 @@ class Db:
             "SELECT author FROM pull_requests WHERE mission_id = ? AND number = ?", (MISSION, pr)
         ).fetchone()[0]
         self.conn.execute(
-            "INSERT INTO comments VALUES (?, ?, ?, 'review', ?, ?, ?, 'Car.java', NULL, '2026-03-02', '2026-03-02', ?)",
-            (comment_id, MISSION, pr, author, int(author == pr_author), body,
+            "INSERT INTO comments (id, github_id, mission_id, pr_number, kind, author, is_pr_author, "
+            "body, path, diff_hunk, created_at, updated_at, url) "
+            "VALUES (?, ?, ?, ?, 'review', ?, ?, ?, 'Car.java', NULL, '2026-03-02', '2026-03-02', ?)",
+            (comment_id, comment_id, MISSION, pr, author, int(author == pr_author), body,
              f"https://github.com/owner/repo/pull/{pr}#discussion_r{comment_id}"),
         )
         self.conn.executemany(
@@ -202,6 +204,30 @@ def test_대표_리뷰는_서로_다른_PR에서_점수가_큰_순으로_고른�
     assert [e["pr"] for e in examples] == [1, 2]
     assert examples[0]["url"].endswith(f"#discussion_r{best_of_pr1}")
     assert examples[1]["url"].endswith(f"#discussion_r{best_of_pr2}")
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2, 3), (1, 0, 3, 2)])
+def test_대표_리뷰의_동점_선정은_삽입_순서와_내부_키에_의존하지_않는다(db, order):
+    for number in (1, 2, 3):
+        db.pr(number, f"learner-{number:02d}")
+    rows = [(90, 1, "review", 1), (5, 2, "review", 1), (5, 2, "issue", 1), (91, 3, "review", 2)]
+    for index in order:
+        github_id, pr, kind, score = rows[index]
+        fragment = f"discussion_r{github_id}" if kind == "review" else f"issuecomment-{github_id}"
+        cursor = db.conn.execute(
+            "INSERT INTO comments (github_id,mission_id,pr_number,kind,author,is_pr_author,"
+            "body,created_at,updated_at,url) VALUES (?,?,?,?,'reviewer-id',0,?,'2026-03-02','2026-03-02',?)",
+            (github_id, MISSION, pr, kind, LONG, f"https://github.com/owner/repo/pull/{pr}#{fragment}"),
+        )
+        db.conn.execute("INSERT INTO comment_topics VALUES (?,'naming','keyword',?)", (cursor.lastrowid, score))
+
+    examples = topic(db.ask(examples_per_topic=3), "naming")["examples"]
+
+    assert [example["url"] for example in examples] == [
+        "https://github.com/owner/repo/pull/3#discussion_r91",
+        "https://github.com/owner/repo/pull/2#issuecomment-5",
+        "https://github.com/owner/repo/pull/1#discussion_r90",
+    ]
 
 
 def test_대표_리뷰는_다른_주제에서_쓰지_않은_PR을_먼저_고른다(db):

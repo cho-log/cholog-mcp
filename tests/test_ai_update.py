@@ -37,9 +37,9 @@ def _add(db: Path, comment_id: int, updated_at: str = "2026-03-01T00:00:00Z", bo
          is_pr_author: int = 0, kind: str = "review") -> None:
     conn = sqlite3.connect(db)
     conn.execute(
-        "INSERT INTO comments (id, mission_id, pr_number, kind, author, is_pr_author, body, path, created_at, "
-        "updated_at, url) VALUES (?, ?, 1, ?, 'reviewer-id', ?, ?, 'src/A.java', '2026-03-01T00:00:00Z', ?, 'u')",
-        (comment_id, MISSION, kind, is_pr_author, body, updated_at),
+        "INSERT INTO comments (id, github_id, mission_id, pr_number, kind, author, is_pr_author, body, path, created_at, "
+        "updated_at, url) VALUES (?, ?, ?, 1, ?, 'reviewer-id', ?, ?, 'src/A.java', '2026-03-01T00:00:00Z', ?, 'u')",
+        (comment_id, comment_id, MISSION, kind, is_pr_author, body, updated_at),
     )
     conn.commit()
     conn.close()

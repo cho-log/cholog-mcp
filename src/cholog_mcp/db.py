@@ -15,7 +15,7 @@ def open_db() -> Iterator[sqlite3.Connection]:
         raise FileNotFoundError(
             f"데이터 파일이 없다: {path.resolve()}. `uv run python -m pipeline load <mission>`으로 먼저 만든다."
         )
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         yield conn
     finally:
