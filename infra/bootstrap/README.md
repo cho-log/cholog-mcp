@@ -7,7 +7,7 @@
 | `cholog-mcp/bootstrap.tfstate` | S3 버킷, GitHub OIDC 공급자, 배포 역할 | 팀 AWS 관리자 |
 | `cholog-mcp/service.tfstate` | ECR, Lambda, Function URL, 알림 | 팀 AWS 관리자와 배포 역할 |
 
-상태 버킷 이름은 `cholog-mcp-tfstate-<팀 계정 ID>`다. 공개 접근을 차단하고 S3 기본 암호화, 객체 버전 관리, Terraform 잠금 파일을 사용한다. 개인 AWS 계정의 상태는 기존 자원 정리에 필요하므로 별도로 보관한다.
+상태 버킷 이름은 `cholog-mcp-tfstate-<팀 계정 ID>`다. 공개 접근을 차단하고 S3 기본 암호화, 객체 버전 관리, Terraform 잠금 파일을 사용한다.
 
 ## 이미 만든 배포 기반 관리
 
