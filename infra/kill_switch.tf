@@ -10,9 +10,15 @@ resource "aws_sns_topic" "alerts" {
 
 # 처음에 "구독 확인" 메일이 온다. 링크를 눌러야 받기 시작한다.
 resource "aws_sns_topic_subscription" "email" {
+  count     = var.alert_email == null ? 0 : 1
   topic_arn = aws_sns_topic.alerts.arn
   protocol  = "email"
   endpoint  = var.alert_email
+}
+
+moved {
+  from = aws_sns_topic_subscription.email
+  to   = aws_sns_topic_subscription.email[0]
 }
 
 resource "aws_cloudwatch_metric_alarm" "invocations" {

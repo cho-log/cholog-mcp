@@ -1,6 +1,10 @@
 terraform {
   required_version = ">= 1.16.0"
 
+  backend "s3" {
+    use_lockfile = true
+  }
+
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -11,13 +15,12 @@ terraform {
       version = "2.8.1"
     }
   }
-
-  # state는 지금 로컬 파일(infra/terraform.tfstate)에 둔다. 팀 계정으로 옮길 때 S3로 바꾼다.
 }
 
-# 자격 증명은 환경 변수 AWS_PROFILE(예: cholog)로 받는다. 코드에 계정을 박지 않는다.
+# 로컬은 AWS_PROFILE, GitHub Actions는 OIDC로 AWS에 연결한다.
 provider "aws" {
-  region = var.region
+  region              = var.region
+  allowed_account_ids = [var.account_id]
 
   default_tags {
     tags = {
